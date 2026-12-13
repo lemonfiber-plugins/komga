@@ -50,9 +50,9 @@ Get a copy of this repository, then ask lemonfiber what installing it would do.
 `--dry-run` settles everything a real install settles and writes nothing:
 
 ```sh
-git clone https://github.com/lemonfiber/plugin-komga.git
-lemonfiber plugin install ./plugin-komga --dry-run
-lemonfiber plugin install ./plugin-komga
+git clone https://github.com/lemonfiber-plugins/komga.git
+lemonfiber plugin install ./komga --dry-run
+lemonfiber plugin install ./komga
 ```
 
 Keep the `./`: it marks a directory on this machine rather than the name of a
@@ -60,7 +60,7 @@ plugin in the catalogue.
 
 The [lemonfiber plugin catalogue](https://github.com/lemonfiber/lemonfiber-plugins/blob/main/plugins/komga.toml)
 records the revision of this repository that a person reviewed, as `revision`.
-To install exactly that, run `git -C plugin-komga checkout <revision>` before
+To install exactly that, run `git -C komga checkout <revision>` before
 you install.
 
 When you install, lemonfiber:
@@ -122,7 +122,7 @@ of proxy configuration.
 - **The images.** lemonfiber downloads Komga from `ghcr.io/gotson/komga`, pinned
   to one exact build
   (`sha256:6c2a967bbe9acefd05933b2eb498f34afe96a83c6f7f8ab0acb512a1bb3ab50f`),
-  and its adapter from `ghcr.io/lemonfiber/komga-adapter`, pinned the same way.
+  and its adapter from `ghcr.io/lemonfiber-plugins/komga`, pinned the same way.
   If you have switched off downloading with `LEMONFIBER_REACH_REGISTRY`, nothing
   is downloaded and the images have to be on this machine already.
 - **Nothing else from this plugin.** It names no host outside your stack, and
@@ -138,9 +138,9 @@ Get the newer version of this repository, with `git pull` or by checking out
 the newer revision the catalogue lists, then update from it:
 
 ```sh
-git -C plugin-komga pull
-lemonfiber plugin update ./plugin-komga --dry-run
-lemonfiber plugin update ./plugin-komga
+git -C komga pull
+lemonfiber plugin update ./komga --dry-run
+lemonfiber plugin update ./komga
 ```
 
 The new version is checked and proved the way an install is. Your machine is on
@@ -170,7 +170,7 @@ Two things stay:
 
 - **A question:** ask on [Discord](https://discord.nightworks.io).
 - **Something wrong with installing, updating, removing or the doctor checks:**
-  [open an issue on this repository](https://github.com/lemonfiber/plugin-komga/issues).
+  [open an issue on this repository](https://github.com/lemonfiber-plugins/komga/issues).
   `lemonfiber support` shows what a support bundle would hold, with passwords
   and keys replaced; `lemonfiber support --write` writes it for you to attach.
   It sends nothing anywhere by itself.
