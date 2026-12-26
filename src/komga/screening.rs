@@ -6,9 +6,10 @@
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_adapter_kit::picture;
+use lemonfiber_ports::instant::Instant;
 use lemonfiber_ports::service::{
     Failure, Holds, HowFar, Image, Item, ItemDetail, ItemProgress, Medium, Picture, Playback,
-    Screening, PICTURE_MOST,
+    Played, Reporting, Screening, Streaming, PICTURE_MOST,
 };
 use serde::Deserialize;
 
@@ -117,6 +118,8 @@ impl Series {
                 backdrop: false,
                 plays: false,
             },
+            reference: None,
+            episode: None,
         }
     }
 
@@ -150,6 +153,8 @@ impl Book {
                     backdrop: false,
                     plays: false,
                 },
+                reference: None,
+                episode: None,
             },
             overview: self.metadata.overview(),
             minutes: None,
@@ -283,6 +288,10 @@ impl Screening for Komga {
         Err(Self::unsupported(NO_DEVICES))
     }
 
+    async fn approve_code(&self, _member: &str, _code: &str) -> Result<bool, Failure> {
+        Err(Self::unsupported(NO_DEVICES))
+    }
+
     async fn picture(
         &self,
         member: Option<&str>,
@@ -306,6 +315,17 @@ impl Screening for Komga {
     }
 
     async fn playing(&self, _member: Option<&str>) -> Result<Vec<Playback>, Failure> {
+        Err(Self::unsupported(NOTHING_PLAYS))
+    }
+}
+
+#[async_trait]
+impl Reporting for Komga {
+    async fn sessions(&self) -> Result<Vec<Streaming>, Failure> {
+        Err(Self::unsupported(NOTHING_PLAYS))
+    }
+
+    async fn played(&self, _since: Instant, _most: u32) -> Result<Option<Vec<Played>>, Failure> {
         Err(Self::unsupported(NOTHING_PLAYS))
     }
 }

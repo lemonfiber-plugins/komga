@@ -1,65 +1,9 @@
-//! Every conformance recording, read by the client the core asks the adapter with.
+//! Every conformance recording, held to the one judge the core reads recordings with, the
+//! contracts the adapter says it speaks, and the release it says they were taken from.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 
-use async_trait::async_trait;
-use lemonfiber_contract::client::Witness;
-use lemonfiber_contract::conformance::{filed, Expect, UNKEYED};
-use lemonfiber_contract::Contracted;
-use lemonfiber_ports::http::{Http, Request, Response, Unreachable};
-
-const ACCEPT: &str = "application/json";
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Recording {
-    recorded_from: String,
-    note: String,
-    request: Asked,
-    response: Answer,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Asked {
-    method: String,
-    path: String,
-    accept: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Answer {
-    status: u16,
-    #[serde(default)]
-    headers: BTreeMap<String, String>,
-    #[serde(default)]
-    json: Option<serde_json::Value>,
-    #[serde(default)]
-    body_starts_with: Option<String>,
-}
-
-struct Replayed(Response);
-
-#[async_trait]
-impl Http for Replayed {
-    async fn send(&self, _request: &Request) -> Result<Response, Unreachable> {
-        Ok(self.0.clone())
-    }
-}
-
-#[derive(Default)]
-struct Told(Mutex<Vec<String>>);
-
-impl Witness for Told {
-    fn nonconforming(&self, _operation: &str, why: &str) {
-        if let Ok(mut told) = self.0.lock() {
-            told.push(why.to_owned());
-        }
-    }
-}
+use lemonfiber_plugin::conformance::{unpassed, unsaid};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -109,122 +53,21 @@ fn upstream() -> toml::Table {
         .unwrap_or_default()
 }
 
-fn filing() -> Vec<String> {
-    upstream()
-        .get("media_types")
-        .and_then(toml::Value::as_array)
-        .map(|media| {
-            media
-                .iter()
-                .filter_map(toml::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+#[test]
+fn every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with() {
+    assert_eq!(unpassed(&root()), Vec::<String>::new());
 }
 
-fn pinned() -> String {
-    let upstream = upstream();
-    format!("{}@{}", text(&upstream, "image"), text(&upstream, "digest"))
-}
-
-fn spoken() -> Vec<String> {
-    komga_adapter::adapter::about().speaks
-}
-
-fn read(path: &Path) -> Result<Recording, String> {
-    let text = std::fs::read_to_string(path).map_err(|why| why.to_string())?;
-    serde_json::from_str(&text).map_err(|why| why.to_string())
-}
-
-fn replayed(answer: &Answer) -> Response {
-    Response {
-        status: answer.status,
-        headers: answer
-            .headers
-            .iter()
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
-        body: answer
-            .json
-            .as_ref()
-            .map(ToString::to_string)
-            .or_else(|| answer.body_starts_with.clone())
-            .unwrap_or_default(),
-    }
-}
-
-#[tokio::test]
-async fn every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_reads_it() {
-    let pinned = pinned();
-    let filing = filing();
-    let spoken = spoken();
-    assert_eq!(spoken, ["owner.claim@1", "media.serve@1"]);
-    let mut faults = Vec::new();
-    for capability in lemonfiber_contract::capabilities::all() {
-        let named = lemonfiber_contract::spoken(capability.name, capability.major);
-        if !spoken.contains(&named) {
-            continue;
-        }
-        for case in filed(&capability, &filing) {
-            let path = root()
-                .join("conformance")
-                .join(&named)
-                .join(format!("{}.json", case.case));
-            let recording = match read(&path) {
-                Ok(recording) => recording,
-                Err(why) => {
-                    faults.push(format!("{named}/{}: {why}", case.case));
-                    continue;
-                }
-            };
-            let asked = &recording.request;
-            if recording.recorded_from != pinned
-                || recording.note.is_empty()
-                || asked.method != "POST"
-                || asked.path != case.operation.path()
-                || asked.accept.as_deref() != Some(ACCEPT)
-            {
-                faults.push(format!(
-                    "{named}/{}: not a recording of this case",
-                    case.case
-                ));
-                continue;
-            }
-            match case.expect {
-                Expect::Status(statuses) => {
-                    if !statuses.contains(&recording.response.status) {
-                        faults.push(format!(
-                            "{named}/{}: answered {}",
-                            case.case, recording.response.status
-                        ));
-                    }
-                }
-                Expect::Conforms if UNKEYED.contains(&recording.response.status) => {
-                    faults.push(format!(
-                        "{named}/{}: refused the plugin's own key",
-                        case.case
-                    ));
-                }
-                Expect::Conforms => {
-                    let told = Arc::new(Told::default());
-                    let client = Contracted::new(
-                        Arc::new(Replayed(replayed(&recording.response))),
-                        "http://recorded",
-                        "komga-adapter",
-                        "recorded",
-                    )
-                    .witnessed_by(told.clone());
-                    let _ = case.operation.judged(&client).await;
-                    let said = told.0.lock().map(|said| said.clone()).unwrap_or_default();
-                    if !said.is_empty() {
-                        faults.push(format!("{named}/{}: {said:?}", case.case));
-                    }
-                }
-            }
-        }
-    }
-    assert!(faults.is_empty(), "{faults:#?}");
+#[test]
+fn the_adapter_says_it_speaks_each_contract_exactly_as_the_manifest_names_it() {
+    assert_eq!(
+        unsaid(
+            &root(),
+            "komga-adapter",
+            &komga_adapter::adapter::about().speaks
+        ),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

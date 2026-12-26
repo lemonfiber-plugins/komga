@@ -1,6 +1,9 @@
 use lemonfiber_fixtures::http::Answer;
 use lemonfiber_ports::http::Method;
-use lemonfiber_ports::service::{HowFar, Image, Item, ItemDetail, Medium, Picture, Screening as _};
+use lemonfiber_ports::instant::Instant;
+use lemonfiber_ports::service::{
+    HowFar, Image, Item, ItemDetail, Medium, Picture, Reporting as _, Screening as _,
+};
 
 use super::super::screening::a_date;
 use super::{asked, komga, signed_in_and, unsupported};
@@ -34,6 +37,8 @@ fn item(id: &str, title: &str, year: Option<u16>, poster: bool) -> Item {
             backdrop: false,
             plays: false,
         },
+        reference: None,
+        episode: None,
     }
 }
 
@@ -298,6 +303,7 @@ async fn whatever_names_a_member_or_a_device_and_what_is_playing_is_unsupported(
             .await
     ));
     assert!(unsupported(komga.sign_out("d").await));
+    assert!(unsupported(komga.approve_code("m", "000000").await));
     assert!(unsupported(
         komga
             .picture(Some("m"), "0S31NZSGWVZD1", Picture::Poster)
@@ -305,6 +311,8 @@ async fn whatever_names_a_member_or_a_device_and_what_is_playing_is_unsupported(
     ));
     assert!(unsupported(komga.holdings(Some("m"), 1).await));
     assert!(unsupported(komga.playing(None).await));
+    assert!(unsupported(komga.sessions().await));
+    assert!(unsupported(komga.played(Instant::EPOCH, 1).await));
     assert!(fake.requests().is_empty());
 }
 
