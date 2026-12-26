@@ -438,3 +438,10 @@ async fn an_open_komga_is_not_claimed_without_the_minted_administrator() {
     assert!(komga.claim().await.is_err());
     assert_eq!(asked(&fake), [(Method::Get, "/api/v1/claim".to_owned())]);
 }
+
+#[tokio::test]
+async fn opting_its_account_out_is_unsupported_since_no_outside_service_holds_it() {
+    let fake = Fake::silent();
+    assert!(unsupported(komga(&fake).opt_out().await));
+    assert!(fake.requests().is_empty());
+}
