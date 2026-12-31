@@ -1,5 +1,6 @@
 //! A library for comics and one for books, each added where its folder exists and no
-//! library reads it, and none Komga already holds renamed, re-pointed or removed.
+//! library reads it, looked over every hour since Komga watches no folder, and none Komga
+//! already holds renamed, re-pointed or removed.
 
 use std::path::Path;
 
@@ -9,12 +10,19 @@ use lemonfiber_ports::media::BOOKS;
 use lemonfiber_ports::service::{Failure, FiledAt, Furnished, Furnishing};
 use serde::Deserialize;
 
-use super::{Komga, LIBRARIES, LIBRARIES_UNREAD, REFUSED};
+use super::{an_id, Komga, LibraryHeld, LIBRARIES, LIBRARIES_UNREAD, REFUSED};
 
 const FILESYSTEM: &str = "/api/v1/filesystem";
 
 /// The media type comics are filed under, in the stack manifest's vocabulary.
 const COMICS: &str = "comics";
+
+/// How often Komga looks over a library, the most often it offers.
+const EVERY_HOUR: &str = "HOURLY";
+
+/// The schedule a library is made with. Komga takes up the schedule of a library it makes
+/// only at its next start, and at once only one that is changed.
+const FROM_THE_NEXT_START: &str = "EVERY_6H";
 
 const REFUSED_THE_FOLDER: std::ops::Range<u16> = 400..500;
 
@@ -84,15 +92,36 @@ impl Komga {
             .any(|directory| bare(&directory.path) == bare(folder)))
     }
 
-    /// Add a library of `kind` reading `folder`: whether Komga now reads it, Komga refusing
-    /// it answered as not.
+    /// Add a library of `kind` reading `folder`, which Komga looks over as it makes it, and
+    /// have it looked over every hour from here on: whether Komga now reads it, Komga
+    /// refusing it answered as not.
     async fn added(&self, kind: &Kind, folder: &str) -> Result<bool, Failure> {
-        let asked = serde_json::json!({ "name": kind.name, "root": folder }).to_string();
+        let asked = serde_json::json!({
+            "name": kind.name,
+            "root": folder,
+            "scanInterval": FROM_THE_NEXT_START,
+        })
+        .to_string();
         let response = self.as_admin(Method::Post, LIBRARIES, Some(asked)).await?;
         if refused_the_folder(response.status) {
             return Ok(false);
         }
-        self.endpoint.expect_success(&response).map(|()| true)
+        let made: LibraryHeld = self
+            .endpoint
+            .decode(&response, "the library Komga made could not be read")?;
+        if !an_id(&made.id) {
+            return Err(self
+                .endpoint
+                .refused("Komga made a library with no identifier of its own"));
+        }
+        let schedule = serde_json::json!({ "scanInterval": EVERY_HOUR }).to_string();
+        self.done(
+            Method::Patch,
+            &format!("{LIBRARIES}/{}", made.id),
+            Some(schedule),
+        )
+        .await?;
+        Ok(true)
     }
 
     /// Whether Komga now reads `folder` as a library of `kind`, adding one where the folder

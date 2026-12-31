@@ -20,7 +20,10 @@ nothing remembering where you were.
 - **Your comics and books as libraries.** Where a service of your stack files
   comics or books, Komga is given a `Comics` library reading `media/comics` or a
   `Books` library reading `media/books` in your data root, once that folder
-  exists. A library you made is never renamed, re-pointed or removed.
+  exists. Komga watches no folder, so it looks over each of these every hour, and
+  something new shows up within the hour. A restart of Komga starts that hour
+  over. A library you made is never renamed, re-pointed or removed, and keeps its
+  own schedule.
 - **An OPDS catalogue and Kobo sync**, for reading apps and Kobo e-readers. Both
   ask for a Komga account.
 - **One more check in `lemonfiber doctor`**, with a fix when it fails:
