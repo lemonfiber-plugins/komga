@@ -1,3 +1,4 @@
+use lemonfiber_adapter_kit::credential::Account;
 use lemonfiber_ports::Instant;
 use std::sync::{Arc, Mutex};
 
@@ -79,8 +80,10 @@ fn over(http: &Arc<Recording>) -> Komga {
     Komga::new(
         http.clone(),
         BASE,
-        Arc::new(super::EMAIL.to_owned()),
-        Arc::new(super::PASSWORD.to_owned()),
+        Arc::new(Account {
+            username: super::EMAIL.to_owned(),
+            password: super::PASSWORD.to_owned(),
+        }),
     )
 }
 

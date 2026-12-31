@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use lemonfiber_adapter_kit::credential::Holding;
+use lemonfiber_adapter_kit::credential::AccountHolding;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
 use lemonfiber_ports::http::{Fetched, Http, Method, Request, Response, JSON};
 use lemonfiber_ports::service::Failure;
@@ -50,13 +50,12 @@ const ID_LENGTH: usize = 13;
 
 const NO_ADMIN: &str = "this adapter holds no administrator for Komga";
 
-/// A client for one Komga, signed in as the administrator `email` and `password` supply,
+/// A client for one Komga, signed in as the administrator `account` supplies,
 /// holding the session it opened until Komga refuses it.
 pub struct Komga {
     http: Arc<dyn Http>,
     endpoint: Endpoint,
-    email: Arc<dyn Holding>,
-    password: Arc<dyn Holding>,
+    account: Arc<dyn AccountHolding>,
     session: Mutex<Option<String>>,
 }
 
@@ -66,20 +65,18 @@ struct LibraryHeld {
 }
 
 impl Komga {
-    /// The Komga reached at `base` over `http`, signed in as the administrator `email` and
-    /// `password` supply.
+    /// The Komga reached at `base` over `http`, signed in as the administrator `account`
+    /// supplies.
     #[must_use]
     pub fn new(
         http: Arc<dyn Http>,
         base: impl Into<String>,
-        email: Arc<dyn Holding>,
-        password: Arc<dyn Holding>,
+        account: Arc<dyn AccountHolding>,
     ) -> Self {
         Self {
             endpoint: Endpoint::new(Arc::clone(&http), base, SERVICE),
             http,
-            email,
-            password,
+            account,
             session: Mutex::new(None),
         }
     }
@@ -93,12 +90,10 @@ impl Komga {
     }
 
     fn minted(&self) -> Result<(String, String), Failure> {
-        let held = |holding: &Arc<dyn Holding>| {
-            holding
-                .key()
-                .map_err(|why| self.endpoint.refused(&format!("{NO_ADMIN}: {why}")))
-        };
-        Ok((held(&self.email)?, held(&self.password)?))
+        self.account
+            .account()
+            .map(|account| (account.username, account.password))
+            .map_err(|why| self.endpoint.refused(&format!("{NO_ADMIN}: {why}")))
     }
 
     fn request(
@@ -121,9 +116,23 @@ impl Komga {
         }
     }
 
-    /// The session Komga opens for `email` and `password`, or nothing where it does not
-    /// sign them in.
-    async fn signed_in_as(&self, email: &str, password: &str) -> Result<Option<String>, Failure> {
+    /// What `response` amounts to, by its status alone: it answers a request that carried
+    /// the account, which what it says may repeat.
+    fn unsaid(&self, response: &Response) -> Failure {
+        self.endpoint.refusal(&Response {
+            status: response.status,
+            headers: Vec::new(),
+            body: String::new(),
+        })
+    }
+
+    /// The session Komga opens for `email` and `password` with the account it answers, or
+    /// nothing where it does not sign them in.
+    async fn signed_in_as(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<Option<(String, Response)>, Failure> {
         let basic = STANDARD.encode(format!("{email}:{password}"));
         let response = self
             .endpoint
@@ -137,11 +146,14 @@ impl Komga {
         if response.status == REFUSED {
             return Ok(None);
         }
-        self.endpoint.expect_success(&response)?;
-        session_in(&response.headers).map(Some).ok_or_else(|| {
+        if !response.is_success() {
+            return Err(self.unsaid(&response));
+        }
+        let session = session_in(&response.headers).ok_or_else(|| {
             self.endpoint
                 .refused("Komga signed the administrator in and opened no session")
-        })
+        })?;
+        Ok(Some((session, response)))
     }
 
     fn keep(&self, session: String) {
@@ -152,7 +164,7 @@ impl Komga {
 
     async fn opened(&self) -> Result<String, Failure> {
         let (email, password) = self.minted()?;
-        let session = self
+        let (session, _) = self
             .signed_in_as(&email, &password)
             .await?
             .ok_or_else(|| self.endpoint.unauthorised())?;

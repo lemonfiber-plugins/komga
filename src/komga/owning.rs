@@ -11,6 +11,9 @@ use super::Komga;
 
 const CLAIM: &str = "/api/v1/claim";
 
+/// The role of an account that administers Komga.
+const ADMINISTRATOR: &str = "ADMIN";
+
 const CLAIMED_ITSELF: &str =
     "Komga is claimed with the administrator lemonfiber minted for this plugin, which no outside service holds";
 
@@ -22,6 +25,12 @@ const PASSWORD: &str = "X-Komga-Password";
 #[serde(rename_all = "camelCase")]
 struct Claimed {
     is_claimed: bool,
+}
+
+/// The account a session is held by, as Komga describes it.
+#[derive(Deserialize)]
+struct Account {
+    roles: Vec<String>,
 }
 
 impl Komga {
@@ -44,12 +53,18 @@ impl Komga {
         Ok(Some(claimed.is_claimed))
     }
 
-    /// `Ours` where the minted administrator signs in, keeping its session, and
-    /// `Theirs` otherwise.
+    /// `Ours` where the account this adapter holds signs in and administers Komga, keeping
+    /// its session, and `Theirs` otherwise.
     async fn held_by(&self) -> Result<Owner, Failure> {
         let (email, password) = self.minted()?;
         match self.signed_in_as(&email, &password).await? {
-            Some(session) => {
+            Some((session, answered)) => {
+                let account: Account = self
+                    .endpoint
+                    .decode(&answered, "the account Komga signed in could not be read")?;
+                if !account.roles.iter().any(|role| role == ADMINISTRATOR) {
+                    return Ok(Owner::Theirs);
+                }
                 self.keep(session);
                 Ok(Owner::Ours)
             }
@@ -77,7 +92,7 @@ impl Komga {
         if !answer.is_success() {
             return match self.claimed().await? {
                 Some(true) => self.held_by().await,
-                _ => Err(self.endpoint.refusal(&answer)),
+                _ => Err(self.unsaid(&answer)),
             };
         }
         let owner = self.held_by().await?;
