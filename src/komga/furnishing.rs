@@ -112,7 +112,7 @@ impl Komga {
         if !an_id(&made.id) {
             return Err(self
                 .endpoint
-                .refused("Komga made a library with no identifier of its own"));
+                .refused_itself("Komga made a library with no identifier of its own"));
         }
         let schedule = serde_json::json!({ "scanInterval": EVERY_HOUR }).to_string();
         self.done(

@@ -1,9 +1,6 @@
 use lemonfiber_fixtures::http::Answer;
 use lemonfiber_ports::http::Method;
-use lemonfiber_ports::instant::Instant;
-use lemonfiber_ports::service::{
-    HowFar, Image, Item, ItemDetail, Medium, Picture, Reporting as _, Screening as _,
-};
+use lemonfiber_ports::service::{Image, Item, ItemDetail, Medium, Picture, Screening as _};
 
 use super::super::screening::a_date;
 use super::{asked, komga, signed_in_and, unsupported};
@@ -284,35 +281,16 @@ async fn there_is_no_backdrop_and_nothing_is_asked_for_one() {
 }
 
 #[tokio::test]
-async fn whatever_names_a_member_or_a_device_and_what_is_playing_is_unsupported() {
+async fn what_is_asked_for_a_member_is_unsupported() {
     let fake = Fake::silent();
     let komga = komga(&fake);
-    assert!(unsupported(komga.signed_in("m", "d").await));
     assert!(unsupported(komga.title(Some("m"), "0S31NZSGWVZD1").await));
-    assert!(unsupported(komga.part_way("m", 1).await));
-    assert!(unsupported(
-        komga
-            .progressed(
-                "m",
-                "0S31NZSGWVZD1",
-                &HowFar {
-                    position: 1,
-                    ended: false
-                }
-            )
-            .await
-    ));
-    assert!(unsupported(komga.sign_out("d").await));
-    assert!(unsupported(komga.approve_code("m", "000000").await));
     assert!(unsupported(
         komga
             .picture(Some("m"), "0S31NZSGWVZD1", Picture::Poster)
             .await
     ));
     assert!(unsupported(komga.holdings(Some("m"), 1).await));
-    assert!(unsupported(komga.playing(None).await));
-    assert!(unsupported(komga.sessions().await));
-    assert!(unsupported(komga.played(Instant::EPOCH, 1).await));
     assert!(fake.requests().is_empty());
 }
 

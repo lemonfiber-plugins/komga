@@ -1,4 +1,4 @@
-#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/e1984960901177fa0cc53bf6b5e9bb4b9f10b3f9/contract/plugin-manifest.schema.json
+#:schema https://raw.githubusercontent.com/lemonfiber/lemonfiber/0533394d1ff8997c26a8d996d2ce4c8bbe78d2a6/contract/plugin-manifest.schema.json
 # Komga, as a lemonfiber plugin.
 #
 # Contract: https://github.com/lemonfiber/spec/blob/main/20-architecture/contracts/plugin-manifest.md
@@ -68,11 +68,32 @@ reaches     = ""
 asks_for    = "Nothing beyond this machine. It answers lemonfiber's owner.claim and media.serve contracts by calling Komga, beside it, as the administrator lemonfiber minted for it."
 config_path = "/config"
 listens     = 8080
-speaks      = ["owner.claim@1", "media.serve@1"]
+speaks      = ["owner.claim@1.2", "media.serve@1.10"]
 fronts      = "komga"
 provides    = ["media.serve"]
 media_types = ["comics", "books"]
 upstream    = { username = { secret = "admin-email" }, password = { secret = "admin-password" } }
+
+[service.offers."owner.claim@1"]
+operations = [
+  "claim",
+  "owner",
+]
+
+[service.offers."media.serve@1"]
+operations = [
+  "answers_to",
+  "dated",
+  "furnish",
+  "has_item",
+  "holdings",
+  "mint",
+  "picture",
+  "refresh",
+  "rescan",
+  "revoke",
+  "title",
+]
 
 [[secret]]
 id     = "admin-email"

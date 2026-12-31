@@ -1,21 +1,25 @@
 //! Komga, the comics server, asked through its own API as the administrator lemonfiber
 //! minted for this adapter, signed in once and carried on the session Komga opens.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use lemonfiber_adapter_kit::credential::AccountHolding;
+use lemonfiber_adapter_kit::credential::{Account, AccountHolding};
 use lemonfiber_adapter_kit::endpoint::Endpoint;
+use lemonfiber_adapter_kit::guarding::own;
+use lemonfiber_adapter_kit::presented;
+use lemonfiber_adapter_kit::signing::Session;
 use lemonfiber_ports::http::{Fetched, Http, Method, Request, Response, JSON};
 use lemonfiber_ports::service::Failure;
 use serde::Deserialize;
 
 mod furnishing;
 mod keys;
-mod owning;
+pub(crate) mod owning;
 mod screening;
 mod serving;
+pub(crate) mod withholding;
 
 /// What every failure is blamed on.
 pub const SERVICE: &str = "komga";
@@ -48,7 +52,13 @@ const ABSENT: u16 = 404;
 
 const ID_LENGTH: usize = 13;
 
-const NO_ADMIN: &str = "this adapter holds no administrator for Komga";
+const NO_SESSION: &str = "Komga signed the administrator in and opened no session";
+
+/// The role of an account that administers Komga.
+const ADMINISTRATOR: &str = "ADMIN";
+
+const NO_ADMIN: &str =
+    "this adapter could not read the administrator lemonfiber keeps for Komga in upstream.json";
 
 /// A client for one Komga, signed in as the administrator `account` supplies,
 /// holding the session it opened until Komga refuses it.
@@ -56,7 +66,22 @@ pub struct Komga {
     http: Arc<dyn Http>,
     endpoint: Endpoint,
     account: Arc<dyn AccountHolding>,
-    session: Mutex<Option<String>>,
+    session: Session<Signed>,
+}
+
+/// What signing an account in came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Signed {
+    /// The session Komga opened for it.
+    session: String,
+    /// Whether it administers Komga, nothing where Komga's description of it did not read.
+    administers: Option<bool>,
+}
+
+/// An account, as Komga describes the one it signed in.
+#[derive(Deserialize)]
+struct Described {
+    roles: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,7 +102,7 @@ impl Komga {
             endpoint: Endpoint::new(Arc::clone(&http), base, SERVICE),
             http,
             account,
-            session: Mutex::new(None),
+            session: Session::default(),
         }
     }
 
@@ -89,11 +114,10 @@ impl Komga {
             .is_ok_and(|response| response.is_success())
     }
 
-    fn minted(&self) -> Result<(String, String), Failure> {
+    fn minted(&self) -> Result<Account, Failure> {
         self.account
             .account()
-            .map(|account| (account.username, account.password))
-            .map_err(|why| self.endpoint.refused(&format!("{NO_ADMIN}: {why}")))
+            .map_err(|_| self.endpoint.refused_itself(NO_ADMIN))
     }
 
     fn request(
@@ -116,72 +140,44 @@ impl Komga {
         }
     }
 
-    /// What `response` amounts to, by its status alone: it answers a request that carried
-    /// the account, which what it says may repeat.
-    fn unsaid(&self, response: &Response) -> Failure {
-        self.endpoint.refusal(&Response {
-            status: response.status,
-            headers: Vec::new(),
-            body: String::new(),
-        })
-    }
-
-    /// The session Komga opens for `email` and `password` with the account it answers, or
-    /// nothing where it does not sign them in.
-    async fn signed_in_as(
-        &self,
-        email: &str,
-        password: &str,
-    ) -> Result<Option<(String, Response)>, Failure> {
-        let basic = STANDARD.encode(format!("{email}:{password}"));
+    /// What signing `account` in comes to.
+    async fn signing_in(&self, account: &Account) -> Result<Signed, Failure> {
+        let basic = STANDARD.encode(format!("{}:{}", account.username, account.password));
         let response = self
             .endpoint
-            .send(&self.request(
+            .hand(&self.request(
                 Method::Get,
                 ME,
                 None,
                 vec![(AUTHORIZATION.to_owned(), format!("Basic {basic}"))],
             ))
             .await?;
-        if response.status == REFUSED {
-            return Ok(None);
-        }
-        if !response.is_success() {
-            return Err(self.unsaid(&response));
-        }
-        let session = session_in(&response.headers).ok_or_else(|| {
-            self.endpoint
-                .refused("Komga signed the administrator in and opened no session")
-        })?;
-        Ok(Some((session, response)))
+        self.endpoint.expect_success(&response)?;
+        let session = session_in(&response.headers)
+            .ok_or_else(|| self.endpoint.refused_itself(NO_SESSION))?;
+        let described: Option<Described> = serde_json::from_str(&response.body).ok();
+        Ok(Signed {
+            session,
+            administers: described
+                .map(|described| described.roles.iter().any(|role| role == ADMINISTRATOR)),
+        })
     }
 
-    fn keep(&self, session: String) {
-        if let Ok(mut held) = self.session.lock() {
-            held.replace(session);
-        }
+    /// What the account held now is signed in as: the session held for it, or a new one where that
+    /// is `stale` or there is none.
+    async fn signed(&self, stale: Option<&Signed>) -> Result<Signed, Failure> {
+        let account = self.minted()?;
+        self.session
+            .open(
+                &[&account.username, &account.password],
+                stale,
+                self.signing_in(&account),
+            )
+            .await
     }
 
-    async fn opened(&self) -> Result<String, Failure> {
-        let (email, password) = self.minted()?;
-        let (session, _) = self
-            .signed_in_as(&email, &password)
-            .await?
-            .ok_or_else(|| self.endpoint.unauthorised())?;
-        self.keep(session.clone());
-        Ok(session)
-    }
-
-    async fn session(&self) -> Result<String, Failure> {
-        let held = self.session.lock().ok().and_then(|held| held.clone());
-        match held {
-            Some(session) => Ok(session),
-            None => self.opened().await,
-        }
-    }
-
-    fn carrying(session: &str) -> Vec<(String, String)> {
-        vec![(COOKIE.to_owned(), format!("{SESSION}={session}"))]
+    fn carrying(signed: &Signed) -> Vec<(String, String)> {
+        vec![(COOKIE.to_owned(), format!("{SESSION}={}", signed.session))]
     }
 
     async fn as_admin(
@@ -190,34 +186,35 @@ impl Komga {
         path: &str,
         body: Option<String>,
     ) -> Result<Response, Failure> {
-        let session = self.session().await?;
+        let signed = self.signed(None).await?;
         let response = self
             .endpoint
-            .send(&self.request(method, path, body.clone(), Self::carrying(&session)))
+            .send(&self.request(method, path, body.clone(), Self::carrying(&signed)))
             .await?;
         if response.status != REFUSED {
             return Ok(response);
         }
-        let session = self.opened().await?;
+        let signed = self.signed(Some(&signed)).await?;
         self.endpoint
-            .send(&self.request(method, path, body, Self::carrying(&session)))
+            .send(&self.request(method, path, body, Self::carrying(&signed)))
             .await
     }
 
     async fn fetched_as_admin(&self, path: &str, most: usize) -> Result<Fetched, Failure> {
-        let session = self.session().await?;
-        let fetched = self.fetched(path, &session, most).await?;
+        let signed = self.signed(None).await?;
+        let fetched = self.fetched(path, &signed, most).await?;
         if fetched.status != REFUSED {
             return Ok(fetched);
         }
-        let session = self.opened().await?;
-        self.fetched(path, &session, most).await
+        let signed = self.signed(Some(&signed)).await?;
+        self.fetched(path, &signed, most).await
     }
 
-    async fn fetched(&self, path: &str, session: &str, most: usize) -> Result<Fetched, Failure> {
+    async fn fetched(&self, path: &str, signed: &Signed, most: usize) -> Result<Fetched, Failure> {
+        presented(&signed.session);
         self.http
             .fetch(
-                &self.request(Method::Get, path, None, Self::carrying(session)),
+                &self.request(Method::Get, path, None, Self::carrying(signed)),
                 most,
             )
             .await
@@ -248,10 +245,11 @@ impl Komga {
             .collect())
     }
 
-    fn unsupported(detail: &str) -> Failure {
+    fn unsupported(why: &'static str) -> Failure {
         Failure::Unsupported {
             service: SERVICE.to_owned(),
-            detail: detail.to_owned(),
+            detail: own(why),
+            behind: None,
         }
     }
 }

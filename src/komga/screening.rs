@@ -13,14 +13,8 @@ use lemonfiber_ports::service::{
 };
 use serde::Deserialize;
 
+use super::withholding::NO_MEMBERS;
 use super::{an_id, Komga, ABSENT, BOOKS, SERIES};
-
-const NO_MEMBERS: &str =
-    "Komga speaks for none of the household's accounts, so nothing is asked for one";
-
-const NO_DEVICES: &str = "Komga opens and ends no device's session for lemonfiber";
-
-const NOTHING_PLAYS: &str = "Komga is read, and plays nothing";
 
 const BY_TITLE: &str = "metadata.titleSort,asc";
 
@@ -212,7 +206,7 @@ impl Komga {
         if !fetched.is_success() {
             return Err(self
                 .endpoint
-                .refused("Komga would not answer the thumbnail"));
+                .refused_itself("Komga would not answer the thumbnail"));
         }
         let served = fetched.header("content-type").map(str::to_owned);
         Ok(fetched
@@ -266,7 +260,7 @@ impl Komga {
 #[async_trait]
 impl Screening for Komga {
     async fn signed_in(&self, _member: &str, _device: &str) -> Result<Option<String>, Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn title(&self, member: Option<&str>, id: &str) -> Result<Option<ItemDetail>, Failure> {
@@ -277,19 +271,19 @@ impl Screening for Komga {
     }
 
     async fn part_way(&self, _member: &str, _most: u32) -> Result<Vec<ItemProgress>, Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn progressed(&self, _member: &str, _id: &str, _how_far: &HowFar) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn sign_out(&self, _device: &str) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_DEVICES))
+        Err(Failure::withheld())
     }
 
     async fn approve_code(&self, _member: &str, _code: &str) -> Result<bool, Failure> {
-        Err(Self::unsupported(NO_DEVICES))
+        Err(Failure::withheld())
     }
 
     async fn picture(
@@ -315,17 +309,17 @@ impl Screening for Komga {
     }
 
     async fn playing(&self, _member: Option<&str>) -> Result<Vec<Playback>, Failure> {
-        Err(Self::unsupported(NOTHING_PLAYS))
+        Err(Failure::withheld())
     }
 }
 
 #[async_trait]
 impl Reporting for Komga {
     async fn sessions(&self) -> Result<Vec<Streaming>, Failure> {
-        Err(Self::unsupported(NOTHING_PLAYS))
+        Err(Failure::withheld())
     }
 
     async fn played(&self, _since: Instant, _most: u32) -> Result<Option<Vec<Played>>, Failure> {
-        Err(Self::unsupported(NOTHING_PLAYS))
+        Err(Failure::withheld())
     }
 }

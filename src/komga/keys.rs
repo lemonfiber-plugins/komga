@@ -30,9 +30,7 @@ const USER_AGENT: &str = "User-Agent";
 
 const SOURCE: &str = "ApiKey";
 
-const SHOWN_ONCE: &str = "Komga shows a key only once, when it is minted";
-
-const NO_OUTSIDE: &str = "Komga holds its own accounts, and no outside service holds them";
+const NOT_LISTED: &str = "a key was minted and the key list does not show it as the one new key";
 
 const NOT_HELD: &str = "Komga holds no key that one names";
 
@@ -139,7 +137,9 @@ impl Komga {
         if spelled_as_a_key(key) {
             Ok(())
         } else {
-            Err(self.endpoint.refused("that is not spelled as a key is"))
+            Err(self
+                .endpoint
+                .refused_itself("that is not spelled as a key is"))
         }
     }
 
@@ -178,7 +178,7 @@ impl Komga {
 #[async_trait]
 impl AppKeys for Komga {
     async fn filed_as(&self, _app: &str) -> Result<Vec<String>, Failure> {
-        Err(Self::unsupported(SHOWN_ONCE))
+        Err(Failure::withheld())
     }
 
     async fn dated(&self, app: &str) -> Result<Vec<Dated>, Failure> {
@@ -223,9 +223,7 @@ impl AppKeys for Komga {
             .filter(|id| !before.contains(id))
             .collect();
         if new != [minted.id.as_str()] || !spelled_as_a_key(&minted.key) {
-            return Err(self.endpoint.refused(&format!(
-                "a key was minted as {app} and the key list does not show it as the one new key"
-            )));
+            return Err(self.endpoint.refused_itself(NOT_LISTED));
         }
         Ok(minted.key)
     }
@@ -241,7 +239,7 @@ impl AppKeys for Komga {
         match self.signed_in_with(key, Some(&agent)).await {
             Ok(()) => {}
             Err(unavailable @ Failure::Unavailable { .. }) => return Err(unavailable),
-            Err(_) => return Err(self.endpoint.refused(NOT_HELD)),
+            Err(_) => return Err(self.endpoint.refused_itself(NOT_HELD)),
         }
         let asked = form_encoded(&[("size", ACTIVITY_MOST), ("sort", "dateTime,desc")]);
         let activities: Activities = self
@@ -259,23 +257,23 @@ impl AppKeys for Komga {
             })
             .and_then(|signed| signed.api_key_id)
             .filter(|id| an_id(id))
-            .ok_or_else(|| self.endpoint.refused(NOT_HELD))?;
+            .ok_or_else(|| self.endpoint.refused_itself(NOT_HELD))?;
         if !self.every_key().await?.iter().any(|held| held.id == id) {
-            return Err(self.endpoint.refused(NOT_HELD));
+            return Err(self.endpoint.refused_itself(NOT_HELD));
         }
         self.done(Method::Delete, &format!("{KEYS}/{id}"), None)
             .await
     }
 
     async fn astray(&self, _app: &str) -> Result<Vec<Astray>, Failure> {
-        Err(Self::unsupported(SHOWN_ONCE))
+        Err(Failure::withheld())
     }
 
     async fn account(&self, _app: &str) -> Result<OutsideAccount, Failure> {
-        Err(Self::unsupported(NO_OUTSIDE))
+        Err(Failure::withheld())
     }
 
     async fn listed_as(&self) -> Result<OutsideServer, Failure> {
-        Err(Self::unsupported(NO_OUTSIDE))
+        Err(Failure::withheld())
     }
 }

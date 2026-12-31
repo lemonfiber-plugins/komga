@@ -9,7 +9,7 @@ use lemonfiber_ports::service::{AppKeys as _, Dated};
 
 use super::super::keys::{filed_under, next_name};
 use super::super::Komga;
-use super::{asked, body_of, komga, refused_saying, signed_in_and, unsupported, BASE};
+use super::{asked, body_of, komga, refused_saying, signed_in_and, BASE};
 
 const KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
 
@@ -123,20 +123,6 @@ fn the_next_key_takes_the_app_s_name_or_the_first_number_free() {
         ),
         "dashboard #3"
     );
-}
-
-#[tokio::test]
-async fn the_keys_filed_under_a_name_are_unsupported_since_komga_shows_each_once() {
-    let fake = Fake::silent();
-    assert!(unsupported(komga(&fake).filed_as("dashboard").await));
-    assert!(fake.requests().is_empty());
-}
-
-#[tokio::test]
-async fn what_is_held_under_a_name_and_was_not_made_here_is_unsupported() {
-    let fake = Fake::silent();
-    assert!(unsupported(komga(&fake).astray("dashboard").await));
-    assert!(fake.requests().is_empty());
 }
 
 #[tokio::test]

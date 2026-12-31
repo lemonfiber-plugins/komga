@@ -1,12 +1,15 @@
 # What this repository implements, one row per requirement (OPS-R74).
 #
-# `done` means the requirement is met in full by what is here, `partial` that this
-# repository holds its part and the rest lives elsewhere, `open` that nothing here
-# meets it yet. The release gate and the no-stubs gate read this file; a pull
-# request that changes whether a requirement is met changes its row.
+# `done` means this repository's share of the requirement is finished, `partial` that
+# its share is started and not finished, `open` that nothing here meets it yet. A
+# requirement is met only where a searched repository records it `done` and none
+# records it `partial` or `open` (ADR-0065). The release gate and the no-stubs gate
+# read this file; a pull request that changes whether a requirement is met changes its
+# row.
 
 requirement = [
   # ARCH-R1052: Komga cannot watch a folder, so the schedule of ARCH-R1053 is what finds a title.
   { id = "ARCH-R1052", state = "done", evidence = ["src/komga/furnishing.rs", "src/komga/tests/furnishing.rs::a_library_it_adds_is_looked_over_every_hour", "src/komga/tests/furnishing.rs::a_library_already_reading_the_folder_is_left_alone_and_answered_held"] },
   { id = "ARCH-R1053", state = "done", evidence = ["src/komga/furnishing.rs", "src/komga/tests/furnishing.rs::a_library_it_adds_is_looked_over_every_hour", "src/komga/tests/furnishing.rs::a_library_it_added_whose_schedule_is_not_taken_or_that_names_no_identifier_is_a_failure"] },
+  { id = "ARCH-R988", state = "done", evidence = ["tests/conformance.rs::every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with", "tests/conformance.rs::the_adapter_says_it_speaks_each_contract_exactly_as_the_manifest_names_it"] },
 ]

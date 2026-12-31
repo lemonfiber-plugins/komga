@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lemonfiber_adapter_kit::credential::Account;
 use lemonfiber_fixtures::http::{Answer, Fake};
@@ -35,6 +35,24 @@ struct Missing;
 impl lemonfiber_adapter_kit::credential::AccountHolding for Missing {
     fn account(&self) -> Result<Account, String> {
         Err("upstream.json could not be read: not found".to_owned())
+    }
+}
+
+/// The minted administrator, with whichever password was handed over last.
+struct HandedOver(Mutex<&'static str>);
+
+impl HandedOver {
+    fn password(&self) -> MutexGuard<'_, &'static str> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl lemonfiber_adapter_kit::credential::AccountHolding for HandedOver {
+    fn account(&self) -> Result<Account, String> {
+        Ok(Account {
+            username: EMAIL.to_owned(),
+            password: (*self.password()).to_owned(),
+        })
     }
 }
 
@@ -195,6 +213,36 @@ async fn an_administrator_komga_will_not_sign_in_is_refused_as_unauthorised() {
 }
 
 #[tokio::test]
+async fn a_session_answers_for_no_account_but_the_one_it_was_opened_for() {
+    let fake = Fake::by_route_in_turn(vec![
+        (
+            Method::Get,
+            "/api/v1/libraries",
+            vec![Answer::reply(200, "[]")],
+        ),
+        (
+            Method::Get,
+            "/api/v1/claim",
+            vec![Answer::reply(200, CLAIMED)],
+        ),
+        (
+            Method::Get,
+            "/api/v2/users/me",
+            vec![signed_in(), Answer::reply(401, ""), Answer::reply(401, "")],
+        ),
+    ]);
+    let held = Arc::new(HandedOver(Mutex::new(PASSWORD)));
+    let komga = Komga::new(fake.clone(), BASE, held.clone());
+    assert!(komga.libraries().await.is_ok());
+    *held.password() = "a-wrong-password";
+    assert!(matches!(
+        komga.libraries().await,
+        Err(Failure::Unauthorised { .. })
+    ));
+    assert_eq!(komga.owner().await.ok(), Some(Owner::Theirs));
+}
+
+#[tokio::test]
 async fn a_sign_in_komga_answers_without_a_session_or_with_an_error_is_refused() {
     let sessionless = Fake::by_route(vec![(
         Method::Get,
@@ -219,7 +267,7 @@ async fn without_the_minted_administrator_nothing_is_asked() {
     let komga = Komga::new(fake.clone(), BASE, Arc::new(Missing));
     assert!(refused_saying(
         komga.libraries().await,
-        "this adapter holds no administrator for Komga"
+        "the administrator lemonfiber keeps for Komga in upstream.json"
     ));
     assert!(fake.requests().is_empty());
 }
@@ -426,13 +474,6 @@ async fn an_open_komga_is_not_claimed_without_the_minted_administrator() {
     let komga = Komga::new(fake.clone(), BASE, Arc::new(Missing));
     assert!(komga.claim().await.is_err());
     assert_eq!(asked(&fake), [(Method::Get, "/api/v1/claim".to_owned())]);
-}
-
-#[tokio::test]
-async fn opting_its_account_out_is_unsupported_since_no_outside_service_holds_it() {
-    let fake = Fake::silent();
-    assert!(unsupported(komga(&fake).opt_out().await));
-    assert!(fake.requests().is_empty());
 }
 
 /// A claimed Komga that signs the account in and describes it as `account`.

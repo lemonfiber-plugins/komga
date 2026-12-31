@@ -3,6 +3,8 @@
 //! the one lemonfiber minted.
 
 use async_trait::async_trait;
+use lemonfiber_contract::capabilities::owner::claim;
+use lemonfiber_contract::Reasoned;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership, Unheld};
 use serde::Deserialize;
@@ -11,11 +13,25 @@ use super::Komga;
 
 const CLAIM: &str = "/api/v1/claim";
 
-/// The role of an account that administers Komga.
-const ADMINISTRATOR: &str = "ADMIN";
-
 const CLAIMED_ITSELF: &str =
     "Komga is claimed with the administrator lemonfiber minted for this plugin, which no outside service holds";
+
+const UNDESCRIBED: &str = "the account Komga signed in could not be read";
+
+const NOT_SIGNED_IN: &str =
+    "Komga took the administrator lemonfiber minted and does not sign it in";
+
+/// Each operation of `owner.claim` this adapter refuses whatever is asked.
+pub(crate) const WITHHELD: &[Reasoned] = &[
+    Reasoned {
+        operation: claim::claimed_by::OPERATION,
+        why: CLAIMED_ITSELF,
+    },
+    Reasoned {
+        operation: claim::opt_out::OPERATION,
+        why: CLAIMED_ITSELF,
+    },
+];
 
 const EMAIL: &str = "X-Komga-Email";
 
@@ -25,12 +41,6 @@ const PASSWORD: &str = "X-Komga-Password";
 #[serde(rename_all = "camelCase")]
 struct Claimed {
     is_claimed: bool,
-}
-
-/// The account a session is held by, as Komga describes it.
-#[derive(Deserialize)]
-struct Account {
-    roles: Vec<String>,
 }
 
 impl Komga {
@@ -53,22 +63,18 @@ impl Komga {
         Ok(Some(claimed.is_claimed))
     }
 
-    /// `Ours` where the account this adapter holds signs in and administers Komga, keeping
-    /// its session, and `Theirs` otherwise.
+    /// `Ours` where Komga signs the account this adapter holds in now and it administers Komga, and
+    /// `Theirs` otherwise.
     async fn held_by(&self) -> Result<Owner, Failure> {
-        let (email, password) = self.minted()?;
-        match self.signed_in_as(&email, &password).await? {
-            Some((session, answered)) => {
-                let account: Account = self
-                    .endpoint
-                    .decode(&answered, "the account Komga signed in could not be read")?;
-                if !account.roles.iter().any(|role| role == ADMINISTRATOR) {
-                    return Ok(Owner::Theirs);
-                }
-                self.keep(session);
-                Ok(Owner::Ours)
-            }
-            None => Ok(Owner::Theirs),
+        self.session.end().await;
+        match self.signed(None).await {
+            Ok(signed) => match signed.administers {
+                Some(true) => Ok(Owner::Ours),
+                Some(false) => Ok(Owner::Theirs),
+                None => Err(self.endpoint.refused_itself(UNDESCRIBED)),
+            },
+            Err(failure) if failure.is_unauthorised() => Ok(Owner::Theirs),
+            Err(failure) => Err(failure),
         }
     }
 
@@ -79,27 +85,28 @@ impl Komga {
             Some(true) => return self.held_by().await,
             Some(false) => {}
         }
-        let (email, password) = self.minted()?;
+        let account = self.minted()?;
         let answer = self
             .endpoint
-            .send(&self.request(
+            .hand(&self.request(
                 Method::Post,
                 CLAIM,
                 None,
-                vec![(EMAIL.to_owned(), email), (PASSWORD.to_owned(), password)],
+                vec![
+                    (EMAIL.to_owned(), account.username),
+                    (PASSWORD.to_owned(), account.password),
+                ],
             ))
             .await?;
         if !answer.is_success() {
             return match self.claimed().await? {
                 Some(true) => self.held_by().await,
-                _ => Err(self.unsaid(&answer)),
+                _ => Err(self.endpoint.refusal(&answer)),
             };
         }
         let owner = self.held_by().await?;
         if owner != Owner::Ours {
-            return Err(self.endpoint.refused(
-                "Komga took the administrator lemonfiber minted and does not sign it in",
-            ));
+            return Err(self.endpoint.refused_itself(NOT_SIGNED_IN));
         }
         Ok(Owner::Ours)
     }
@@ -120,10 +127,10 @@ impl Ownership for Komga {
     }
 
     async fn claimed_by(&self) -> Result<Option<String>, Failure> {
-        Err(Self::unsupported(CLAIMED_ITSELF))
+        Err(Failure::withheld())
     }
 
     async fn opt_out(&self) -> Result<Vec<Unheld>, Failure> {
-        Err(Self::unsupported(CLAIMED_ITSELF))
+        Err(Failure::withheld())
     }
 }
