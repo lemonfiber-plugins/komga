@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use lemonfiber_adapter_kit::credential::Account;
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership as _};
@@ -19,8 +20,7 @@ const PASSWORD: &str = "fedcba9876543210fedcba9876543210";
 
 const SESSION: &str = "the-session";
 
-const ME: &str =
-    r#"{"id":"0S31NWRD0VVA9","email":"0123456789abcdef0123456789abcdef@komga.invalid"}"#;
+const ME: &str = r#"{"id":"0S31NWRD0VVA9","email":"0123456789abcdef0123456789abcdef@komga.invalid","roles":["ADMIN","USER"]}"#;
 
 const UNCLAIMED: &str = r#"{"isClaimed":false}"#;
 
@@ -32,8 +32,8 @@ const LIBRARIES: &str = r#"[{"id":"0S31NXXY4VJJX","root":"/data/media/manga"},{"
 
 struct Missing;
 
-impl lemonfiber_adapter_kit::credential::Holding for Missing {
-    fn key(&self) -> Result<String, String> {
+impl lemonfiber_adapter_kit::credential::AccountHolding for Missing {
+    fn account(&self) -> Result<Account, String> {
         Err("upstream.json could not be read: not found".to_owned())
     }
 }
@@ -53,8 +53,10 @@ fn komga(fake: &Arc<Fake>) -> Komga {
     Komga::new(
         fake.clone(),
         BASE,
-        Arc::new(EMAIL.to_owned()),
-        Arc::new(PASSWORD.to_owned()),
+        Arc::new(Account {
+            username: EMAIL.to_owned(),
+            password: PASSWORD.to_owned(),
+        }),
     )
 }
 
@@ -213,21 +215,13 @@ async fn a_sign_in_komga_answers_without_a_session_or_with_an_error_is_refused()
 
 #[tokio::test]
 async fn without_the_minted_administrator_nothing_is_asked() {
-    for (email, password) in [
-        (
-            Arc::new(Missing) as Arc<dyn lemonfiber_adapter_kit::credential::Holding>,
-            Arc::new(PASSWORD.to_owned()) as Arc<dyn lemonfiber_adapter_kit::credential::Holding>,
-        ),
-        (Arc::new(EMAIL.to_owned()), Arc::new(Missing)),
-    ] {
-        let fake = Fake::silent();
-        let komga = Komga::new(fake.clone(), BASE, email, password);
-        assert!(refused_saying(
-            komga.libraries().await,
-            "this adapter holds no administrator for Komga"
-        ));
-        assert!(fake.requests().is_empty());
-    }
+    let fake = Fake::silent();
+    let komga = Komga::new(fake.clone(), BASE, Arc::new(Missing));
+    assert!(refused_saying(
+        komga.libraries().await,
+        "this adapter holds no administrator for Komga"
+    ));
+    assert!(fake.requests().is_empty());
 }
 
 #[test]
@@ -429,12 +423,7 @@ async fn an_open_komga_is_not_claimed_without_the_minted_administrator() {
         "/api/v1/claim",
         Answer::reply(200, UNCLAIMED),
     )]);
-    let komga = Komga::new(
-        fake.clone(),
-        BASE,
-        Arc::new(Missing),
-        Arc::new(PASSWORD.to_owned()),
-    );
+    let komga = Komga::new(fake.clone(), BASE, Arc::new(Missing));
     assert!(komga.claim().await.is_err());
     assert_eq!(asked(&fake), [(Method::Get, "/api/v1/claim".to_owned())]);
 }
@@ -444,4 +433,109 @@ async fn opting_its_account_out_is_unsupported_since_no_outside_service_holds_it
     let fake = Fake::silent();
     assert!(unsupported(komga(&fake).opt_out().await));
     assert!(fake.requests().is_empty());
+}
+
+/// A claimed Komga that signs the account in and describes it as `account`.
+fn holding(account: &str) -> Arc<Fake> {
+    Fake::by_route(vec![
+        (Method::Get, "/api/v1/claim", Answer::reply(200, CLAIMED)),
+        (
+            Method::Get,
+            "/api/v2/users/me",
+            Answer::Headed {
+                status: 200,
+                headers: vec![(
+                    "Set-Cookie".to_owned(),
+                    format!("KOMGA-SESSION={SESSION}; Path=/"),
+                )],
+                body: account.to_owned(),
+            },
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn only_an_account_that_administers_it_is_ours() {
+    let member = holding(r#"{"id":"0S31NWRD0VVA9","roles":["PAGE_STREAMING","USER"]}"#);
+    assert_eq!(komga(&member).owner().await.ok(), Some(Owner::Theirs));
+    assert_eq!(
+        komga(&member).claim().await.ok(),
+        Some(Claim::Held(Owner::Theirs))
+    );
+    let untold = holding(r#"{"id":"0S31NWRD0VVA9"}"#);
+    assert!(refused_saying(
+        komga(&untold).owner().await,
+        "signed in could not be read"
+    ));
+}
+
+#[tokio::test]
+async fn no_refusal_repeats_the_account_komga_said_back() {
+    let echo = format!("no such account {EMAIL} with {PASSWORD}");
+    let signing = Fake::by_route(vec![
+        (Method::Get, "/api/v1/claim", Answer::reply(200, CLAIMED)),
+        (Method::Get, "/api/v2/users/me", Answer::reply(400, &echo)),
+    ]);
+    let claiming = Fake::by_route(vec![
+        (Method::Get, "/api/v1/claim", Answer::reply(200, UNCLAIMED)),
+        (Method::Post, "/api/v1/claim", Answer::reply(400, &echo)),
+    ]);
+    for said in [
+        format!("{:?}", komga(&signing).owner().await),
+        format!("{:?}", komga(&claiming).claim().await),
+    ] {
+        assert!(said.contains("HTTP 400"), "{said}");
+        assert!(!said.contains(EMAIL) && !said.contains(PASSWORD));
+    }
+}
+
+/// Each account as the core hands it over: written into a directory's `upstream.json` and
+/// read back from there. A name with a space and quotes, and an email address, each with a
+/// password holding a space, quotes and letters outside ASCII.
+fn handed_over() -> Vec<(Account, lemonfiber_adapter_kit::credential::UpstreamAccount)> {
+    use lemonfiber_contract::adapter::{UPSTREAM_FILE, UPSTREAM_PASSWORD, UPSTREAM_USERNAME};
+    [r#"Jane "J" Doe"#, "jane.doe@example.org"]
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let account = Account {
+                username: (*name).to_owned(),
+                password: r#"pä "ss":w/ørd '&=+!"#.to_owned(),
+            };
+            let directory =
+                std::env::temp_dir().join(format!("komga-adapter-{}-{at}", std::process::id()));
+            assert!(std::fs::create_dir_all(&directory).is_ok());
+            let written = serde_json::json!({
+                UPSTREAM_USERNAME: account.username,
+                UPSTREAM_PASSWORD: account.password,
+            });
+            assert!(std::fs::write(directory.join(UPSTREAM_FILE), written.to_string()).is_ok());
+            let held =
+                lemonfiber_adapter_kit::credential::UpstreamAccount::in_directory(&directory);
+            (account, held)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_account_is_presented_as_it_is_spelled() {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    for (account, held) in handed_over() {
+        let fake = signed_in_and(vec![(
+            Method::Get,
+            "/api/v1/libraries",
+            Answer::reply(200, "[]"),
+        )]);
+        let theirs = Komga::new(fake.clone(), BASE, Arc::new(held));
+        assert!(theirs.libraries().await.is_ok());
+        let pair = format!("{}:{}", account.username, account.password);
+        assert_eq!(
+            headers_of(&fake, Method::Get, "/api/v2/users/me"),
+            [(
+                "Authorization".to_owned(),
+                format!("Basic {}", STANDARD.encode(pair))
+            )]
+        );
+    }
 }

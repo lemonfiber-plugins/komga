@@ -4,10 +4,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use komga_adapter::komga::Komga;
-use lemonfiber_adapter_kit::credential::Upstream;
+use lemonfiber_adapter_kit::credential::UpstreamAccount;
 use lemonfiber_adapter_kit::settings::{asked, Asked, Settings};
 use lemonfiber_adapter_kit::web::Web;
-use lemonfiber_contract::adapter::{about_path, UPSTREAM_PASSWORD, UPSTREAM_USERNAME};
+use lemonfiber_contract::adapter::about_path;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -35,14 +35,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
     let komga = Komga::new(
         Arc::new(web),
         settings.upstream.clone(),
-        Arc::new(Upstream::in_directory(
-            &settings.configuration,
-            UPSTREAM_USERNAME,
-        )),
-        Arc::new(Upstream::in_directory(
-            &settings.configuration,
-            UPSTREAM_PASSWORD,
-        )),
+        Arc::new(UpstreamAccount::in_directory(&settings.configuration)),
     );
     let listener = tokio::net::TcpListener::bind(&settings.listen)
         .await
