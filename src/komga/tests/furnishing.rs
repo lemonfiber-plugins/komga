@@ -10,6 +10,10 @@ const BOOKS: &str = "/data/media/books";
 
 const BOTH_FILED: &str = r#"{"parent":"/data/media","directories":[{"type":"directory","name":"books","path":"/data/media/books"},{"type":"directory","name":"comics","path":"/data/media/comics"}],"files":[]}"#;
 
+const MADE: &str = r#"{"id":"0S31NXXY4VJJZ","name":"Comics","root":"/data/media/comics"}"#;
+
+const CHANGED: &str = "/api/v1/libraries/0S31NXXY4VJJZ";
+
 fn filed(media_type: &str, folder: &str) -> FiledAt {
     FiledAt {
         media_type: media_type.to_owned(),
@@ -48,7 +52,8 @@ async fn a_library_is_added_for_comics_and_books_whose_folders_exist_and_none_re
             "/api/v1/filesystem",
             Answer::reply(200, BOTH_FILED),
         ),
-        (Method::Post, "/api/v1/libraries", Answer::reply(200, "{}")),
+        (Method::Post, "/api/v1/libraries", Answer::reply(200, MADE)),
+        (Method::Patch, CHANGED, Answer::reply(204, "")),
     ]);
     let furnished = komga(&fake)
         .furnish(&[filed("books", BOOKS), filed("comics", COMICS)])
@@ -62,8 +67,10 @@ async fn a_library_is_added_for_comics_and_books_whose_folders_exist_and_none_re
         [
             "/api/v1/filesystem",
             "/api/v1/libraries",
+            CHANGED,
             "/api/v1/filesystem",
             "/api/v1/libraries",
+            CHANGED,
         ]
     );
     let bodies: Vec<serde_json::Value> = fake
@@ -77,11 +84,59 @@ async fn a_library_is_added_for_comics_and_books_whose_folders_exist_and_none_re
         bodies,
         [
             serde_json::json!({ "path": "/data/media", "showFiles": false }),
-            serde_json::json!({ "name": "Books", "root": BOOKS }),
+            serde_json::json!({ "name": "Books", "root": BOOKS, "scanInterval": "EVERY_6H" }),
             serde_json::json!({ "path": "/data/media", "showFiles": false }),
-            serde_json::json!({ "name": "Comics", "root": COMICS }),
+            serde_json::json!({ "name": "Comics", "root": COMICS, "scanInterval": "EVERY_6H" }),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_library_it_adds_is_looked_over_every_hour() {
+    let fake = signed_in_and(vec![
+        (Method::Get, "/api/v1/libraries", Answer::reply(200, "[]")),
+        (
+            Method::Post,
+            "/api/v1/filesystem",
+            Answer::reply(200, FILED),
+        ),
+        (Method::Post, "/api/v1/libraries", Answer::reply(200, MADE)),
+        (Method::Patch, CHANGED, Answer::reply(204, "")),
+    ]);
+    let furnished = komga(&fake).furnish(&[filed("comics", COMICS)]).await;
+    assert_eq!(furnished.ok(), Some(vec![answered("comics", true)]));
+    assert_eq!(
+        posted(&fake),
+        ["/api/v1/filesystem", "/api/v1/libraries", CHANGED]
+    );
+    assert_eq!(
+        body_of(&fake, CHANGED),
+        Some(serde_json::json!({ "scanInterval": "HOURLY" }))
+    );
+}
+
+#[tokio::test]
+async fn a_library_it_added_whose_schedule_is_not_taken_or_that_names_no_identifier_is_a_failure() {
+    for (made, changed) in [(MADE, 500), (r#"{"id":"../users"}"#, 204), ("<html>", 204)] {
+        let fake = signed_in_and(vec![
+            (Method::Get, "/api/v1/libraries", Answer::reply(200, "[]")),
+            (
+                Method::Post,
+                "/api/v1/filesystem",
+                Answer::reply(200, FILED),
+            ),
+            (Method::Post, "/api/v1/libraries", Answer::reply(200, made)),
+            (
+                Method::Patch,
+                "/api/v1/libraries/",
+                Answer::reply(changed, ""),
+            ),
+        ]);
+        assert!(komga(&fake)
+            .furnish(&[filed("comics", COMICS)])
+            .await
+            .is_err());
+    }
 }
 
 #[tokio::test]
@@ -201,7 +256,7 @@ async fn a_library_komga_refuses_to_add_is_answered_not_held() {
     assert_eq!(furnished.ok(), Some(vec![answered("comics", false)]));
     assert_eq!(
         body_of(&fake, "/api/v1/libraries"),
-        Some(serde_json::json!({ "name": "Comics", "root": COMICS }))
+        Some(serde_json::json!({ "name": "Comics", "root": COMICS, "scanInterval": "EVERY_6H" }))
     );
 }
 
@@ -269,7 +324,8 @@ async fn nothing_is_renamed_re_pointed_or_removed() {
                 r#"[{"id":"0S31NXXY4VJJX","name":"Comics","root":"/srv/old-comics"},{"id":"0S31NXXY4VJJY","name":"Shelf","root":"/data/media/books"}]"#,
             ),
         ),
-        (Method::Post, "/api/v1/libraries", Answer::reply(200, "{}")),
+        (Method::Post, "/api/v1/libraries", Answer::reply(200, MADE)),
+        (Method::Patch, CHANGED, Answer::reply(204, "")),
     ]);
     let furnished = komga(&fake)
         .furnish(&[filed("books", BOOKS), filed("comics", COMICS)])
