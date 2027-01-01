@@ -41,6 +41,11 @@ bind   = "lan"
 # with the image already pulled. The budget matches the bundled media server's.
 health = { kind = "http", path = "/actuator/health", timeout_s = 120 }
 criticality = "enhancing"
+# Read at 1.26.3: `ReleaseController` and `AnnouncementController` ask when an
+# administrator opens the web pages, and keep the answer for an hour; `KoboProxy`
+# asks nothing until the Kobo store proxy is switched on, which it is not by default.
+reaches     = "GitHub and komga.org, and the Kobo store where you switch that on"
+asks_for    = "Asks GitHub for Komga's releases and komga.org for its news when an administrator opens its web pages. Passes an e-reader's requests on to the Kobo store only where you switch that on in Komga's own settings."
 
 # The library half. `takes_data` mounts the data root; `media_types` is what
 # points this at the parts of it that are comics and books, rather than leaving

@@ -128,12 +128,14 @@ of proxy configuration.
   and its adapter from `ghcr.io/lemonfiber-plugins/komga`, pinned the same way.
   If you have switched off downloading with `LEMONFIBER_REACH_REGISTRY`, nothing
   is downloaded and the images have to be on this machine already.
-- **Nothing else from this plugin.** It names no host outside your stack, and
+- **Nothing else from this plugin.** It contacts no host outside your stack, and
   changes no setting of the services lemonfiber bundles. Its adapter signs in
   to your own Komga, and nothing else, with the administrator lemonfiber minted.
   Its doctor check asks only your own Komga.
-- **Komga itself.** What Komga connects to is Komga's own behaviour. This
-  plugin does not configure it.
+- **Komga itself.** When an administrator opens its web pages, Komga asks GitHub
+  for its own releases and `komga.org` for its news. It passes an e-reader's
+  requests on to the Kobo store only where you switch that on in Komga's own
+  settings. This plugin changes none of that.
 
 ## Update
 
